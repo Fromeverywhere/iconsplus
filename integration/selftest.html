@@ -60,7 +60,7 @@
 <div class="wrap">
   <header>
     <h1>icons+ 接入自检</h1>
-    <p>填一个网址或域名即可自动提取一级域名、拼接 API，真实取回图标并给出诊断。把本页放到你的网站域名下访问，才能正确验证白名单。</p>
+    <p>填一个网址或域名即可自动提取主机名（保留二级前缀，如 mail.qq.com）、拼接 API，真实取回图标并给出诊断。把本页放到你的网站域名下访问，才能正确验证白名单。</p>
   </header>
 
   <div class="card">
@@ -97,7 +97,7 @@
       </label>
       <button id="go">获取图标并诊断</button>
     </div>
-    <p class="hint">系统自动从网址提取一级域名（如 <code>www.bilibili.com/video/xx</code> → <code>bilibili.com</code>）再拼接调用链接。</p>
+    <p class="hint">系统自动从网址提取主机名（如 <code>www.bilibili.com/video/xx</code> → <code>bilibili.com</code>；<code>mail.qq.com</code> 保留二级前缀优先匹配）再拼接调用链接。</p>
   </div>
 
   <div class="card hidden" id="resultCard">
@@ -251,7 +251,7 @@
     if (!applyCfg()) { alert('请先填写 icons+ 地址和调用 Token。'); return; }
     var target = $('target').value.trim();
     if (!target) { alert('请填写要测试的网址或域名。'); return; }
-    var domain = window.IconPlus.extractDomain(target);
+    var domain = window.IconPlus.extractHost(target);
     txt('rnDomain', domain);
     var img = $('iconImg');
     img.removeAttribute('src');
