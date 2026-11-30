@@ -19,6 +19,13 @@
  *   - markProvided()：调用方「图标来源 = icons+」时，把图标地址字段留空隐藏并
  *     显示置灰提示「已由icons+提供图标」；返回 restore() 供切回自定义时还原
  *
+ * 1.2.0 变更：
+ *   - 调用参数从「一级域名 eTLD+1」升级为「完整主机名（去 www）」，
+ *     服务端支持二级域名匹配：mail.qq.com 优先匹配 mail.qq.com，其次 qq.com，
+ *     都未命中再找与 mail 最近似的图标，最后落兜底图
+ *   - 本地直链缓存键同步改为完整主机名（一级域名的键不变，旧缓存仍有效）
+ *   - extractHost() 新增导出（完整主机名）；extractDomain() 保留兼容
+ *
  * 依赖：无。ES5 语法，UMD 包装，浏览器 / CommonJS / ESM 均可。
  */
 (function (root, factory) {
@@ -100,7 +107,8 @@
   function ready() { return !!(_cfg.base && _cfg.token); }
 
   /** 从任意字符串（完整网址 / 裸域名 / 带路径 / host:port）提取一级域名 eTLD+1。
-   *  与 icons+ 服务端 parseTarget 同规则；IP / 异常输入原样返回。 */
+   *  与 icons+ 服务端 parseTarget 同规则；IP / 异常输入原样返回。
+   *  1.2.0 起内部调用已改用 extractHost（完整主机名），本方法保留导出兼容。 */
   function extractDomain(input) {
     var s = String(input || '').trim();
     if (!s) return '';
@@ -121,6 +129,22 @@
       return parts.slice(-3).join('.');
     }
     return parts.slice(-2).join('.');
+  }
+
+  /** 提取完整主机名（去 www，保留二级前缀）：https://mail.qq.com/ → mail.qq.com。
+   *  服务端按完整主机名做二级域名匹配；一级域名输入返回值与 extractDomain 相同。 */
+  function extractHost(input) {
+    var s = String(input || '').trim();
+    if (!s) return '';
+    if (!/^https?:\/\//i.test(s)) s = 'http://' + s;
+    var host = '';
+    try {
+      host = new URL(s).hostname.toLowerCase();
+    } catch (e) {
+      var m = s.match(/^[a-z]+:\/\/([^/?#]+)/i);
+      host = m ? m[1].split(':')[0].toLowerCase() : s.toLowerCase();
+    }
+    return host.replace(/^www\./, '').replace(/^\[|\]$/g, '');
   }
 
   function buildApiUrl(domain, mode) {
@@ -202,10 +226,11 @@
     } catch (e) { finish(null); }
   }
 
-  /** 核心：一级域名/网址 → 完整调用 URL（同步）。
+  /** 核心：网址/域名 → 完整调用 URL（同步）。
+   *  传完整主机名（保留二级前缀，如 mail.qq.com），服务端做二级域名匹配；
    *  命中本地签名直链缓存时直接返回直链（一跳、不闪）；未命中返回 /api/icon 链接。 */
   function icon(domainOrUrl) {
-    var d = extractDomain(domainOrUrl);
+    var d = extractHost(domainOrUrl);
     if (!d || !ready()) return '';
     var cached = cacheGet(d);
     if (cached) return absUrl(cached);
@@ -215,7 +240,7 @@
   /** 异步解析签名直链，写入本地缓存，回调可直接放进 <img src> 的稳定 URL。
    *  force=true 强制回源刷新（在后台改了域名图标后用）。 */
   function resolveAsync(domainOrUrl, cb, force) {
-    var d = extractDomain(domainOrUrl);
+    var d = extractHost(domainOrUrl);
     if (!d || !ready()) { cb && cb(''); return api; }
     if (!force) {
       var cached = cacheGet(d);
@@ -246,7 +271,7 @@
 
   /** 真实跑一次调用并返回诊断对象（token 用户名 / 来源域名或 IP / 白名单 / 建议） */
   function diagnose(domainOrUrl, cb) {
-    var d = extractDomain(domainOrUrl || 'bilibili.com');
+    var d = extractHost(domainOrUrl || 'bilibili.com');
     if (!ready()) { cb && cb(null); return api; }
     requestJson(buildApiUrl(d, 'diagnose'), function (data) { cb && cb(data); });
     return api;
@@ -265,7 +290,7 @@
         for (var j = 0; j < keys.length; j++) window.localStorage.removeItem(keys[j]);
       } catch (e) { _memCache = {}; }
     } else {
-      cacheDel(extractDomain(domain));
+      cacheDel(extractHost(domain));
     }
     return api;
   }
@@ -292,7 +317,7 @@
   /** 生成 <img> 标签字符串（适合服务端渲染 / 模板拼接）。
    *  src 用占位图，真正的图标由随后的 applyTo() / applyToAsync() 填充。 */
   function img(domainOrUrl, attrs) {
-    var d = extractDomain(domainOrUrl);
+    var d = extractHost(domainOrUrl);
     var a = attrs || {};
     var parts = [];
     var cached = cacheGet(d);
@@ -318,7 +343,7 @@
         if (!d) return;
         var cached = cacheGet(d);
         if (cached) { setSrc(node, absUrl(cached)); n++; return; }
-        if (!_cfg.autoResolve || !ready()) { setSrc(node, buildApiUrl(extractDomain(d), '')); n++; return; }
+        if (!_cfg.autoResolve || !ready()) { setSrc(node, buildApiUrl(extractHost(d), '')); n++; return; }
         if (!node.getAttribute('src')) {
           node.setAttribute('src', _cfg.placeholder || defaultPlaceholder());
         }
@@ -407,6 +432,7 @@
     img: img,
     applyTo: applyTo,
     extractDomain: extractDomain,
+    extractHost: extractHost,
     resolveAsync: resolveAsync,
     warm: warm,
     diagnose: diagnose,
@@ -417,7 +443,7 @@
     PROVIDED_HINT: PROVIDED_HINT,
     status: status,
     ready: ready,
-    version: '1.1.1'
+    version: '1.2.0'
   };
   return api;
 });
