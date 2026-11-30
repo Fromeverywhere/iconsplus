@@ -13,10 +13,23 @@
 适配后：配置和 token 只在一个地方，业务只写网址（完整 URL 或域名都行）
 
 ```js
-IconPlus.icon('https://www.bilibili.com/video/BV1xx')  // 自动取 bilibili.com
+IconPlus.icon('https://www.bilibili.com/video/BV1xx')  // 自动取主机名 bilibili.com
 // → https://icons.325hub.top/api/icon?url=bilibili.com&token=8c6e...
 IconPlus.icon('bilibili.com')                          // 等价
 ```
+
+## 域名匹配规则（含二级域名）
+
+适配层把网址解析成**完整主机名**（去掉 `www.`）传给服务端，服务端按下面的顺序匹配图标：
+
+| 你传的值 | 匹配顺序 |
+|---|---|
+| `bilibili.com` / `www.bilibili.com` | 只按一级域名 `bilibili.com` 匹配（与老版一致） |
+| `mail.qq.com` | ① 先匹配 `mail.qq.com`（有没有专门绑定的图标）→ ② 再匹配 `qq.com` → ③ 都没命中，找名字/别名与 `mail` 最近似的图标 → ④ 实在没有返回兜底图 |
+
+- 手动绑定的域名**始终最优先**：在 icons+ 后台给 `mail.qq.com` 指定过图标，就永远返回那个图标，`mail.qq.com` 和 `qq.com` 可以绑不同的图
+- 二级前缀近似匹配是「唯一最高分才命中」：像 `mail` 这种词如果同时近似多个图标（歧义），宁可返回兜底图也不乱猜
+- 诊断接口（`mode=diagnose`）会返回 `target.fullDomain` / `target.sub` 和 `icon.tier`（`explicit`=显式绑定 / `sub`=子域命中 / `base`=一级域名命中 / `nearest`=近似命中），方便排查「为什么返回的是这张图」
 
 ## 三步接入
 
@@ -159,8 +172,8 @@ IconPlus.clearCache();                // 清空全部
 
 它做三件事：
 
-1. 一个输入框填网址或域名，自动提取一级域名、拼接 API、点一下真实取回图标
-2. 显示本次调用的完整诊断：Token 归属的用户名、Token 是否有效/过期、调用页来源域名、访问 icons+ 用的是域名还是 IP、客户端 IP、白名单是否命中
+1. 一个输入框填网址或域名，自动提取主机名（保留二级前缀，如 `mail.qq.com`）、拼接 API、点一下真实取回图标
+2. 显示本次调用的完整诊断：Token 归属的用户名、Token 是否有效/过期、调用页来源域名、访问 icons+ 用的是域名还是 IP、客户端 IP、白名单是否命中，以及这次图标是按哪一层匹配到的（显式绑定 / 二级域名 / 一级域名 / 近似）
 3. 明确告诉你哪里设置不对、以及**该把哪个域名或 IP 加入白名单**，并可一键复制
 
 > ⚠️ 自检页必须放在你的网站域名下（`https://` 访问）才能正确验证白名单。用 `file://` 本地打开时浏览器不带 Referer，诊断会判为「无来源」——这是浏览器机制，不是 bug。
@@ -187,10 +200,11 @@ IconPlus.diagnose('bilibili.com', function (diag) {
 | `configure(opts)` | 注入/更新配置，支持增量合并；base 带路径会自动拆出 apiPath |
 | `configureFromMeta()` | 从 `<meta name="iconsplus-config">` 读配置 |
 | `configureFromGlobal(name?)` | 从 `window.ICONSPLUS_CONFIG` 读配置 |
-| `icon(urlOrDomain)` | 网址/域名 → 完整调用 URL（自动取一级域名；命中缓存时返回签名直链） |
+| `icon(urlOrDomain)` | 网址/域名 → 完整调用 URL（自动取完整主机名去 www，支持二级域名匹配；命中缓存时返回签名直链） |
 | `img(urlOrDomain, attrs)` | 生成带占位的 `<img>` 标签字符串 |
 | `applyTo(selector?)` | 批量填充 `[data-icon-domain]` 的 src，自动预热直链 |
-| `extractDomain(url)` | 从完整网址提取一级域名（eTLD+1） |
+| `extractDomain(url)` | 从完整网址提取一级域名（eTLD+1），保留兼容 |
+| `extractHost(url)` | 从完整网址提取完整主机名（去 www，保留二级前缀，如 `mail.qq.com`） |
 | `resolveAsync(url, cb, force?)` | 异步取签名直链并缓存；`force=true` 强制刷新 |
 | `warm(domains, cb?)` | 批量预热域名直链 |
 | `diagnose(url, cb)` | 真实调用一次并返回完整诊断 JSON |
