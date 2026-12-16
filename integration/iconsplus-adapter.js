@@ -19,6 +19,10 @@
  *   - markProvided()：调用方「图标来源 = icons+」时，把图标地址字段留空隐藏并
  *     显示置灰提示「已由icons+提供图标」；返回 restore() 供切回自定义时还原
  *
+ * 1.2.15 新增：
+ *   - startConnect() / finishConnect()：外部项目用「icons+ 账号登录」自动获取只读 Token，
+ *     Token 经回调地址 # 片段回传，免手填；state 自动校验。
+ *
  * 1.2.0 变更：
  *   - 调用参数从「一级域名 eTLD+1」升级为「完整主机名（去 www）」，
  *     服务端支持二级域名匹配：mail.qq.com 优先匹配 mail.qq.com，其次 qq.com，
@@ -412,6 +416,94 @@
     return true;
   }
 
+  // ---------- 用 icons+ 账号登录，自动获取只读 Token（免手填） ----------
+  var CONNECT_STATE_KEY = 'iconsplus_connect_state';
+
+  function makeConnectState() {
+    return String(Date.now()) + '-' + Math.random().toString(36).slice(2, 10);
+  }
+
+  function parseQueryPart(part) {
+    var out = {};
+    String(part || '').split('&').forEach(function (kv) {
+      if (!kv) return;
+      var i = kv.indexOf('=');
+      var k = i < 0 ? kv : kv.slice(0, i);
+      var v = i < 0 ? '' : kv.slice(i + 1);
+      try { out[decodeURIComponent(k)] = decodeURIComponent(v.replace(/\+/g, ' ')); } catch (_) { out[k] = v; }
+    });
+    return out;
+  }
+
+  /**
+   * 发起「用 icons+ 账号登录」授权。
+   * opts.redirectUri 回调地址（默认当前页面，去掉 #）；必须与 icons+ 白名单域名一致。
+   * opts.state       自定义随机串；不传自动生成并存 sessionStorage，finishConnect() 自动校验。
+   * opts.popup       true = 弹窗授权；默认当前页跳转。
+   * 返回拼好的授权 URL（便于日志/调试）。
+   */
+  function startConnect(opts) {
+    var o = opts || {};
+    var base = trimSlash(o.base || _cfg.base || '');
+    if (!base || typeof location === 'undefined') return '';
+    var redirect = o.redirectUri || o.redirect || String(location.href || '').split('#')[0];
+    var state = String(o.state || makeConnectState());
+    if (o.rememberState !== false && typeof sessionStorage !== 'undefined') {
+      try { sessionStorage.setItem(CONNECT_STATE_KEY, state); } catch (_) {}
+    }
+    var url = base + '/connect?redirect_uri=' + encodeURIComponent(redirect) + '&state=' + encodeURIComponent(state);
+    if (o.popup && typeof window !== 'undefined') {
+      window.open(url, 'iconsplus-connect', 'width=520,height=720,noopener=1');
+    } else {
+      location.href = url;
+    }
+    return url;
+  }
+
+  /**
+   * 在回调页调用：读取 # 片段里的 Token，自动 configure()，再交给业务保存。
+   * opts.onToken(token, info) / opts.onError(code, info)；opts.expectedState 可覆盖自动校验。
+   * 返回解析结果；没有 icons+ 授权片段时返回 null。
+   */
+  function finishConnect(opts) {
+    if (typeof location === 'undefined') return null;
+    var hash = String(location.hash || '').replace(/^#/, '');
+    if (!hash || hash.indexOf('iconsplus_') < 0) return null;
+    var info = parseQueryPart(hash);
+    var o = opts || {};
+    var expected = o.expectedState;
+    if (expected == null && o.state != null) expected = o.state;
+    if (expected == null && typeof sessionStorage !== 'undefined') {
+      try { expected = sessionStorage.getItem(CONNECT_STATE_KEY); } catch (_) {}
+    }
+    if (typeof sessionStorage !== 'undefined') {
+      try { sessionStorage.removeItem(CONNECT_STATE_KEY); } catch (_) {}
+    }
+    // 片段读完即从地址栏清掉，避免 Token 留在历史记录/截屏里
+    try {
+      if (history && history.replaceState) history.replaceState(null, '', location.pathname + location.search);
+    } catch (_) {}
+
+    if (info.iconsplus_error) {
+      if (o.onError) o.onError(info.iconsplus_error, info);
+      return info;
+    }
+    if (expected && info.state && info.state !== expected) {
+      info.iconsplus_error = 'state_mismatch';
+      if (o.onError) o.onError('state_mismatch', info);
+      return info;
+    }
+    var token = info.iconsplus_token || '';
+    if (!token) {
+      info.iconsplus_error = 'no_token';
+      if (o.onError) o.onError('no_token', info);
+      return info;
+    }
+    if (o.configure !== false) configure({ token: token });
+    if (o.onToken) o.onToken(token, info);
+    return info;
+  }
+
   /** 返回当前配置快照（脱敏 token），便于后台自检 */
   function status() {
     return {
@@ -441,9 +533,11 @@
     restoreProvided: setProvidedHint,
     setProvidedHint: setProvidedHint,
     PROVIDED_HINT: PROVIDED_HINT,
+    startConnect: startConnect,
+    finishConnect: finishConnect,
     status: status,
     ready: ready,
-    version: '1.2.0'
+    version: '1.2.15'
   };
   return api;
 });
