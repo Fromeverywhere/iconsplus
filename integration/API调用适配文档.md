@@ -40,10 +40,56 @@ IconPlus.icon('bilibili.com')                          // 等价
 | 字段 | 说明 | 示例 |
 |---|---|---|
 | 地址 | icons+ 服务地址，**填一个 URL 即可**（可带 `/api/icon` 路径，适配层自动拆分） | `https://icons.325hub.top` |
-| 调用 token | icons+ 后台生成的**调用 Token**（只读权限） | `8c6e1957...` |
+| 调用 token | icons+ 后台生成的**调用 Token**（只读权限）；可手填，也可按下面的登录授权自动获取 | `8c6e1957...` |
 | 优先格式 format（可选） | 优先返回该格式图标，找不到自动回退 | `svg` |
 
 这些存调用方自己的数据库 / 配置文件里（**不要写死在前端源码**）。
+
+### 第 1.5 步（推荐）：用 icons+ 账号登录，自动拿到只读 Token
+
+不想让用户输入/粘贴 Token？让外部项目跳到 icons+ 登录，用户同意后 Token 会自动回到你的回调页面。
+
+**前提**：回调地址的域名必须在该 icons+ 账号的「个人防盗链白名单」（或站点全局白名单）里——和图标调用用的是同一份白名单。回调只允许 HTTPS；本机开发 `http://localhost` / `http://127.0.0.1` 例外。
+
+调用方前端一行发起（适配层 ≥ 1.2.15）：
+
+```js
+// 用户点「用 icons+ 账号连接」时调用；redirectUri 默认当前页面（自动去掉 #）
+IconPlus.startConnect({
+  base: 'https://icons.325hub.top',
+  redirectUri: location.origin + '/iconsplus/callback',
+  // state: 自己生成并存在服务端会话里更安全；不传则适配层自动生成并暂存 sessionStorage
+  // popup: true   // 需要弹窗授权时打开
+});
+```
+
+流程：`/connect` → 未登录先到 icons+ 登录页（登录完自动回来）→ 授权页显示回调域名和「只读」范围 → 用户点「同意并连接」→ 302 回到你的 `redirectUri`，Token 放在 **URL 片段**里：
+
+```
+https://你的域名/iconsplus/callback#iconsplus_token=<只读Token>&iconsplus_username=<账号>&state=<原样回传>
+```
+
+片段不会随 HTTP 请求发送，也不会进入 icons+ 或你的服务端日志。回调页用适配层接住并交给自己的后端保存：
+
+```js
+IconPlus.finishConnect({
+  onToken: function (token, info) {
+    // 保存到调用方自己的后端（示例），之后 SSR / meta / 配置接口都能用
+    fetch('/api/my/iconsplus-config', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ base: 'https://icons.325hub.top', token: token, username: info.iconsplus_username })
+    });
+  },
+  onError: function (code) { console.warn('icons+ 连接未完成：' + code); }
+});
+```
+
+要点：
+
+- `finishConnect()` 会自动校验 `state`（默认读 `sessionStorage`）、自动 `configure({token})`，并在读完把地址栏 `#...` 清掉。
+- 服务端直连也支持同一协议：`GET /connect?redirect_uri=...&state=...` 是授权页，`POST /connect/approve` 是同意按钮，`GET /connect/cancel` 回传 `iconsplus_error=cancelled`。
+- 拿到的是账号的**只读调用 Token**：只能取图标、看诊断，不能上传/删除/改设置。用户在 icons+ 个人设置里重置 Token 后，已连接的外部项目需要重新点一次「用 icons+ 账号连接」。
+- 端口/域名不在白名单里会被授权页拒绝并提示该加哪条；这层限制和图片调用的白名单是同一套。
 
 ### 第 2 步：把配置注入前端
 
@@ -211,6 +257,8 @@ IconPlus.diagnose('bilibili.com', function (diag) {
 | `markProvided(field, opts?)` | 图标来源切到 icons+：地址字段留空隐藏 + 置灰提示「已由icons+提供图标」，返回 restore() |
 | `setProvidedHint(text?, container?)` | 只更新置灰提示词；`PROVIDED_HINT` 为默认文案常量 |
 | `clearCache(domain?)` | 清缓存；不传域名则清空 |
+| `startConnect(opts)` | 跳 icons+ 账号登录授权；`{redirectUri,state?,popup?,base?}`，返回授权 URL |
+| `finishConnect(opts)` | 回调页读取 `#iconsplus_token`，校验 state、自动配置并回调业务（保存 Token） |
 | `status()` | 当前配置快照（token 脱敏），后台自检用 |
 | `ready()` | 配置是否完整 |
 
@@ -221,6 +269,7 @@ icons+ 1.2.1+ 是**严格模式**：调用方页面的域名必须加进 icons+ 
 - 白名单在 icons+ 后台「个人设置 → 我的防盗链白名单」添加，填调用方**页面的顶级域名**（如 `myapp.com`，自动覆盖子域名）；也支持泛域名和公网 IP
 - 浏览器 `<img>` 会自动带 Referer，无需额外配置
 - 不确定该填什么？打开自检页看 `advice.addToWhitelist`，它直接告诉你该加哪条
+- 用「icons+ 账号登录」自动获取 Token 时，回调地址域名也必须在这份白名单里；否则授权页会直接拒绝
 - 服务端脚本 / 无 Referer 场景：白名单按来源域名校验，纯服务端调用建议用签名直链或联系管理员
 
 ## 关于 token 可见性
@@ -229,6 +278,7 @@ token 最终会出现在浏览器渲染出的 `<img src>` URL 里——这是 `<
 
 - 调用 Token 是**只读**权限，无法上传/删除/改配置
 - 叠加了**白名单双锁**：即使 token 泄露，也只有白名单内域名能调用
+- 「账号登录自动获取」只是省去手填 token 这一步，不改变 `<img src>` 里会出现 token 的事实；用户授权后由 `finishConnect()` 自动写入调用方配置
 - 真要彻底隐藏 token，只能走 nginx 短路由（每个调用方服务器配一次 302），但那不适合静态托管
 
 对绝大多数场景，前端拼接 + 白名单已经足够。
